@@ -189,14 +189,33 @@ export const commerceFns = (client: CommerceClient, actor: OperatorActor): Comme
  * What the model reads before it writes a line. Hand-written rather than
  * generated, because the useful part is the prose — which transitions are
  * legal, what money is denominated in — and a JSON-Schema dump carries none of
- * it. `tests/unit/mcp-api.test.ts` pins that every exposed method is declared
- * here, so the list cannot drift from `commerceFns`.
+ * it.
+ *
+ * THE RETURN TYPES ARE PINNED, not just the method names. The shapes differ
+ * per method because the surface does: most methods hand back the domain's
+ * `DomainResult`, but `orderTimeline` and `fulfillmentDemand` yield their
+ * value directly. `tests/unit/mcp-api.test.ts` type-checks this string against
+ * `Awaited<ReturnType<CommerceClient[method]>>` for every exposed method, so a
+ * declaration that drifts from what the binding actually resolves to fails a
+ * test rather than a model's script.
  */
 export const COMMERCE_TYPES = `
-/** Every write and most reads answer a result envelope; check \`ok\` before using \`value\`. */
-type Result<T> = { ok: true; value: T } | { ok: false; error: string; message?: string };
+/**
+ * HOW ANSWERS COME BACK. Most methods answer a result envelope: check \`ok\` before
+ * using \`value\`. A refusal (unknown order, illegal transition, bad cursor) is a
+ * RETURNED \`{ ok: false, error }\`, not a throw. Two reads are the exception and
+ * answer a bare value: \`orderTimeline\` (\`null\` for an unknown order number) and
+ * \`fulfillmentDemand\`.
+ *
+ * WHAT THROWS. Arguments that do not match the declared shape, and a \`commandId\`
+ * that is not a UUID, reject before Commerce is called, with a message naming the
+ * method; fix the arguments rather than retrying. An infrastructure failure inside
+ * Commerce (the database unreachable) also rejects. No domain refusal throws.
+ */
+type Result<T, E extends string> = { ok: true; value: T } | { ok: false; error: E; message?: string };
 
 type OrderStatus = "pending" | "paid" | "shipped" | "delivered" | "cancelled";
+type ProductStatus = "draft" | "active" | "unavailable" | "archived";
 type Market = "CA" | "US";
 /** All money is integer minor units (cents) in the order's \`currency\`. Times are epoch milliseconds. */
 type Cents = number;
@@ -214,11 +233,12 @@ interface OrderLine {
   title: string; size: string; unitPriceCents: Cents; quantity: number;
 }
 interface OrderDetail {
-  orderId: string; orderNumber: string; email: string; receiptEmail: string | null;
+  orderId: string; orderNumber: string; sessionId: string | null; customerId: string;
+  email: string; receiptEmail: string | null;
   status: OrderStatus; paymentStatus: string;
   externalPayment: { method: string; reference: string | null } | null;
   subtotalCents: Cents; shippingCents: Cents; taxCents: Cents; totalCents: Cents;
-  currency: string; refundedCents: Cents; shipping: ShippingAddress | null;
+  currency: string; refundedCents: Cents; shipCountry: string; shipping: ShippingAddress | null;
   carrier: string | null; trackingNumber: string | null; fulfillmentNote: string | null;
   shippedAt: number | null; deliveredAt: number | null; createdAt: number; items: OrderLine[];
 }
@@ -226,44 +246,93 @@ interface TimelineEntry {
   at: number; source: "operator" | "customer" | "payment"; action: string;
   actor: string | null; outcome: string; detail: string | null;
 }
+/** A catalogue row: the DRAFT copy, which is what an operator edits; \`activeVersion\` is what shoppers see. */
+interface ProductDraft {
+  productId: string; slug: string; revision: number; title: string;
+  descriptionMarkdown: string | null; detailsMarkdown: string | null;
+  sizeGuideAssetId: string | null; sizeGuideHref: string | null; sizeGuideAlt: string | null;
+  sizeGuideNotesMarkdown: string | null; status: ProductStatus; activeVersion: string | null;
+  updatedAt: number;
+}
+interface ProductDetail {
+  draft: ProductDraft;
+  /** Per-market price and switch on the draft. Prices are independent per market, not converted. */
+  markets: { market: Market; priceCents: Cents; active: boolean }[];
+  /** \`cap: null\` means not sold as a pre-order. */
+  preorder: { cap: number | null; claimed: number; remaining: number | null };
+  releases: { id: string; version: string; publishedAt: number }[];
+  /** \`stock\` is units left to sell: shelf stock, or unclaimed places in a pre-order run. */
+  variants: { id: string; size: string; sku: string; stock: number; mode: "stock" | "preorder";
+    expectedShipAt: number | null; available: boolean }[];
+  /** \`position\` 0 is the cover. */
+  media: { id: string; productId: string; alt: string; position: number; href: string;
+    contentType: string; size: number; sha256: string }[];
+}
+
+/**
+ * Why an order write was refused. \`message\` names the transition, e.g. "pending → shipped".
+ * \`payment_incomplete\` is in the vocabulary but not currently returned.
+ */
+type OrderRefusal = "not_found" | "invalid_transition" | "payment_incomplete" | "already_fulfilled";
 
 /**
  * Writes accept an optional \`commandId\` (a UUID). Omit it and each call is a new
- * command; pass the same one again and the write replays instead of repeating.
+ * command; pass the same one again and the write replays its original answer instead
+ * of repeating. Two calls racing with the same one: the loser may reject.
  */
 interface Command { commandId?: string }
 
 declare const commerce: {
   /** One page of the order book, newest first. Follow \`nextCursor\` for more. Default limit 24, max 100. */
   listOrders(args?: { status?: OrderStatus | "all"; limit?: number; cursor?: string }):
-    Promise<Result<{ orders: OrderSummary[]; nextCursor: string | null }>>;
+    Promise<Result<{ orders: OrderSummary[]; nextCursor: string | null }, "invalid_cursor">>;
   /** One order by its order number (as listOrders returns it). */
-  getOrder(args: { orderNumber: string }): Promise<Result<OrderDetail>>;
-  /** Every operator action and payment event on one order, merged and ordered. */
-  orderTimeline(args: { orderNumber: string }): Promise<Result<TimelineEntry[]>>;
-  /** All paid-but-unshipped demand, aggregated per variant: what to pack. */
-  fulfillmentDemand(): Promise<Result<{ orderCount: number; unitCount: number;
-    lines: Omit<OrderLine, "unitPriceCents">[] }>>;
-  /** Catalogue page (drafts and status). */
-  listProducts(args?: { status?: "draft" | "active" | "unavailable" | "archived" | "all"; limit?: number; cursor?: string }):
-    Promise<Result<{ products: unknown[]; nextCursor: string | null }>>;
-  /** One product with its variants, stock, releases and media. */
-  getProduct(args: { productId: string }): Promise<Result<unknown>>;
+  getOrder(args: { orderNumber: string }): Promise<Result<OrderDetail, "not_found">>;
+  /**
+   * Every operator action and payment event on one order, merged and ordered.
+   * NOT an envelope: the entries themselves, or \`null\` when no order has that number.
+   */
+  orderTimeline(args: { orderNumber: string }): Promise<TimelineEntry[] | null>;
+  /**
+   * All paid-but-unshipped demand, aggregated per variant: what to pack.
+   * NOT an envelope: the totals themselves. It has no refusal.
+   */
+  fulfillmentDemand(): Promise<{ orderCount: number; unitCount: number;
+    lines: Omit<OrderLine, "unitPriceCents">[] }>;
+  /** Catalogue page (drafts and status), most recently updated first. Default limit 24, max 100. */
+  listProducts(args?: { status?: ProductStatus | "all"; limit?: number; cursor?: string }):
+    Promise<Result<{ products: ProductDraft[]; nextCursor: string | null }, "invalid_cursor">>;
+  /** One product with its markets, variants, stock, releases and media. */
+  getProduct(args: { productId: string }): Promise<Result<ProductDetail, "not_found">>;
 
-  /** Only \`paid\` and \`cancelled\` may be set directly; Commerce refuses illegal transitions. */
-  setOrderStatus(args: Command & { orderNumber: string; status: "paid" | "cancelled" }): Promise<Result<OrderDetail>>;
-  /** Mark a PAID order shipped. Refused with \`payment_incomplete\` if it is not paid. */
+  /** Only \`paid\` and \`cancelled\` may be set directly; an illegal transition is refused with \`invalid_transition\`. */
+  setOrderStatus(args: Command & { orderNumber: string; status: "paid" | "cancelled" }):
+    Promise<Result<OrderDetail, OrderRefusal>>;
+  /**
+   * Mark a PAID order shipped. An order that is not \`paid\` is refused with \`invalid_transition\`;
+   * one already shipped or delivered with \`already_fulfilled\`.
+   */
   fulfillOrder(args: Command & { orderNumber: string; carrier: string; trackingNumber: string; note?: string }):
-    Promise<Result<OrderDetail>>;
-  /** Mark a shipped order delivered. */
-  markDelivered(args: Command & { orderNumber: string }): Promise<Result<OrderDetail>>;
-  /** Write in an order paid outside checkout (e-transfer, cash, terminal). Reserves stock like a checkout. */
+    Promise<Result<OrderDetail, OrderRefusal>>;
+  /** Mark a shipped order delivered. Any other status is refused with \`invalid_transition\`. */
+  markDelivered(args: Command & { orderNumber: string }): Promise<Result<OrderDetail, OrderRefusal>>;
+  /**
+   * Write in an order paid outside checkout (e-transfer, cash, terminal). Reserves stock like a checkout.
+   * \`in_progress\` means another call with the same \`commandId\` holds it right now.
+   */
   recordExternalOrder(args: Command & {
     market: Market; email: string; shipping: ShippingAddress;
     items: { variantId: string; quantity: number; unitPriceCents: Cents }[];
     shippingCents: Cents; taxCents: Cents; payment: { method: string; reference?: string };
-  }): Promise<Result<{ orderNumber: string; totalCents: Cents; currency: string }>>;
-  /** Move a variant's stock by a guarded relative delta. \`reason\` is recorded in the audit log. */
-  adjustStock(args: Command & { variantId: string; delta: number; reason: string }): Promise<Result<{ stock: number }>>;
+  }): Promise<Result<{ orderNumber: string; totalCents: Cents; currency: string },
+    | "empty_order" | "invalid_quantity" | "invalid_amount" | "invalid_email" | "invalid_address"
+    | "missing_payment_method" | "variant_not_found" | "out_of_stock" | "preorder_full"
+    | "preorder_cap_missing" | "in_progress">>;
+  /**
+   * Move a variant's stock by a guarded relative delta. \`reason\` is recorded in the audit log.
+   * A delta that would take stock below zero is refused with \`negative_stock\`.
+   */
+  adjustStock(args: Command & { variantId: string; delta: number; reason: string }):
+    Promise<Result<{ stock: number }, "not_found" | "negative_stock">>;
 };
 `.trim();

@@ -8,6 +8,9 @@
  * `OperatorRpcs` payload before it can reach Commerce.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   COMMERCE_TYPES,
@@ -57,6 +60,77 @@ describe("the exposed surface", () => {
       expect(method in fns).toBe(false);
     }
   });
+});
+
+/**
+ * THE DECLARED SHAPES ARE THE REAL ONES.
+ *
+ * `COMMERCE_TYPES` is a string, so nothing type-checks it on its way to the
+ * model — which is how it once promised a result envelope from `orderTimeline`
+ * and `fulfillmentDemand`, both of which resolve to the bare value. This
+ * compiles the string beside `CommerceClient` and requires, per method, that
+ * the declared return type and `Awaited<ReturnType<CommerceClient[m]>>` are
+ * mutually assignable (with `readonly` stripped, which is noise to a script).
+ *
+ * `tsc` here is tsgo, so the whole check costs well under a second. The probe
+ * lives under `node_modules/.cache` so its `extends` and `types` resolve the
+ * way the console's own project does, and nothing lands in the tree.
+ */
+describe("the declared types", () => {
+  test("every method's declared return type matches what the binding resolves to", () => {
+    const root = resolve(import.meta.dir, "../..");
+    const cache = join(root, "node_modules/.cache");
+    mkdirSync(cache, { recursive: true });
+    const dir = mkdtempSync(join(cache, "mcp-types-"));
+    try {
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          extends: join(root, "app/tsconfig.json"),
+          include: [],
+          files: ["probe.ts"],
+        }),
+      );
+      const probe = [
+        `import type { CommerceClient, MethodName } from ${JSON.stringify(join(root, "app/mcp/api.ts"))};`,
+        COMMERCE_TYPES,
+        `type Mutable<T> = T extends readonly (infer U)[] ? Mutable<U>[]`,
+        `  : T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;`,
+        `type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;`,
+        `type Declared<K extends MethodName> = Awaited<ReturnType<(typeof commerce)[K]>>;`,
+        `type Actual<K extends MethodName> = Mutable<Awaited<ReturnType<CommerceClient[K]>>>;`,
+        // One line per method, so a `false` lands on the method that drifted.
+        `export const matches: { [K in MethodName]: Same<Declared<K>, Actual<K>> } = {`,
+        ...[...READS, ...WRITES].map((method) => `  ${method}: true,`),
+        `};`,
+        // The check itself must be able to fail: an envelope is not its value.
+        `// @ts-expect-error`,
+        `export const canary: Same<Result<number, "x">, number> = true;`,
+      ]
+        .join("\n")
+        .split("\n");
+      writeFileSync(join(dir, "probe.ts"), probe.join("\n"));
+      const tsc = join(
+        dirname(fileURLToPath(import.meta.resolve("typescript/package.json"))),
+        "bin/tsc",
+      );
+      const run = Bun.spawnSync([process.execPath, tsc, "-p", join(dir, "tsconfig.json")], {
+        cwd: root,
+      });
+      // tsc reports by line; say which method drifted.
+      const output = `${run.stdout.toString()}${run.stderr.toString()}`.replace(
+        /probe\.ts\((\d+),\d+\)/g,
+        (at, line: string) => {
+          const method = probe[Number(line) - 1]?.match(/^ {2}(\w+): true,$/)?.[1];
+          return method === undefined ? at : `${at} [${method}]`;
+        },
+      );
+      expect(output).toBe("");
+      expect(run.exitCode).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("reads", () => {
