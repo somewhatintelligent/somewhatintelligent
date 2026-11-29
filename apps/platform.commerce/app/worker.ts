@@ -22,6 +22,7 @@ import { within } from "lib.observability/tanstack-start/server";
 import type CommerceWorker from "../workers/Commerce.ts";
 import type { OperatorActor } from "../domain/Contracts.ts";
 import { resolveOperator } from "./lib/access.server.ts";
+import { MCP_ROUTE, serveMcp } from "./mcp/server.ts";
 import type { OperatorEnv } from "./operator-env.ts";
 
 declare module "@tanstack/react-start" {
@@ -94,7 +95,11 @@ const serveMedia = async (env: OperatorEnv, mediaId: string): Promise<Response> 
   });
 };
 
-const handler = async (request: Request, env: OperatorEnv): Promise<Response> => {
+const handler = async (
+  request: Request,
+  env: OperatorEnv,
+  ctx: ExecutionContext,
+): Promise<Response> => {
   const resolved = await resolveOperator(request, env);
   if (!resolved.ok) {
     /**
@@ -110,6 +115,15 @@ const handler = async (request: Request, env: OperatorEnv): Promise<Response> =>
   }
 
   const { pathname } = new URL(request.url);
+
+  /**
+   * The MCP surface, AFTER the gate like every other route here — so it gets
+   * the same verified person, and a service token is refused for the same
+   * reason. Access's managed OAuth is what gets an MCP client a token in the
+   * first place; see `mcp/server.ts`.
+   */
+  if (pathname === MCP_ROUTE) return serveMcp(request, env, ctx, resolved.value);
+
   if (request.method === "GET" && pathname.startsWith(MEDIA_PREFIX)) {
     const mediaId = pathname.slice(MEDIA_PREFIX.length);
     // One segment, so a nested path cannot be smuggled into the id.
