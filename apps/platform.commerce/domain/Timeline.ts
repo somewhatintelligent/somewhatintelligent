@@ -134,13 +134,18 @@ export const orderTimeline = Effect.fn("Timeline.orderTimeline")(function* (
   ];
 
   /**
-   * Sorted by timestamp, with `payment` breaking ties AFTER `operator`.
+   * Sorted by timestamp, with `payment` breaking ties AFTER any command.
    *
    * Two entries can share a millisecond, and the tie-break is not arbitrary: a
    * webhook only ever describes something that already happened, so when a
    * command and an event land together the command came first.
+   *
+   * A RANK, not a pairwise rule. The comparator used to ask "is `a` an
+   * operator?", which answered 1 for both orderings of a `customer` entry and a
+   * `payment` entry — an inconsistent comparator, so a checkout and the webhook
+   * that settled it could come back in either order. Commands share a rank, so
+   * the stable sort keeps them in the ledger's own order.
    */
-  return entries.sort(
-    (a, b) => a.at - b.at || (a.source === b.source ? 0 : a.source === "operator" ? -1 : 1),
-  );
+  const rank = (entry: TimelineEntry): number => (entry.source === "payment" ? 1 : 0);
+  return entries.sort((a, b) => a.at - b.at || rank(a) - rank(b));
 });

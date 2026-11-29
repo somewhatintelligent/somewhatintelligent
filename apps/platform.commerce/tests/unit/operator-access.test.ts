@@ -17,6 +17,7 @@
  * A LOCAL JWKS, so nothing here touches the network — `resolveOperator` takes
  * its key resolver as a parameter for exactly this reason.
  */
+import { actorKind } from "../../core/actors.ts";
 import { describe, expect, test } from "bun:test";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type JWK } from "jose";
 
@@ -94,7 +95,11 @@ describe("resolveOperator", () => {
     );
 
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual({ sub: "abc123", email: "operator@example.com" });
+    if (result.ok) {
+      expect(result.value).toEqual({ sub: "operator:abc123", email: "operator@example.com" });
+      // What the audit timeline reads to file this as a staff action, not a guest's.
+      expect(actorKind(result.value.sub)).toBe("operator");
+    }
   });
 
   test("refuses a service token, which carries no email", async () => {

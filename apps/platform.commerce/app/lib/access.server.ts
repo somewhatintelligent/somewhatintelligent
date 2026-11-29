@@ -28,6 +28,7 @@ import { verifyAccess } from "lib.access-jwt";
 
 import type { DomainResult, OperatorActor } from "../../domain/Contracts.ts";
 import { err, ok } from "../../domain/Contracts.ts";
+import { OPERATOR_PREFIX } from "../../core/actors.ts";
 import type { OperatorEnv } from "../operator-env.ts";
 
 export type AccessError = "unauthorized" | "misconfigured";
@@ -86,5 +87,12 @@ export const resolveOperator = async (
     );
   }
 
-  return ok({ sub, email });
+  /**
+   * NAMESPACED HERE, the one place an operator is minted. `actorKind` reads
+   * the `operator:` prefix to tell a staff action from a guest checkout in the
+   * audit trail, and the raw Access `sub` is a bare UUID — so without this,
+   * every real operator action was filed as `customer`. The dev actor already
+   * carried the prefix, which is why local runs never showed it.
+   */
+  return ok({ sub: `${OPERATOR_PREFIX}${sub}`, email });
 };
