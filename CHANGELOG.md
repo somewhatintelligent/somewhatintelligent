@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.5](https://github.com/somewhatintelligent/somewhatintelligent/compare/v1.0.4...v1.0.5) (2026-11-29)
+
+
+### Features
+
+* **commerce:** code mode MCP on the operator console ([#25](https://github.com/somewhatintelligent/somewhatintelligent/issues/25)) ([6e18493](https://github.com/somewhatintelligent/somewhatintelligent/commit/6e18493020ed8f0ff36a32bf8441c66aab663348))
+* **commerce:** record orders paid outside checkout ([#23](https://github.com/somewhatintelligent/somewhatintelligent/issues/23)) ([abd9ae4](https://github.com/somewhatintelligent/somewhatintelligent/commit/abd9ae44fcd26b5368c48c5a7067cfa5524ed36c))
+
 ## [1.0.4](https://github.com/somewhatintelligent/somewhatintelligent/compare/v1.0.3...v1.0.4) (2026-09-01)
 
 
