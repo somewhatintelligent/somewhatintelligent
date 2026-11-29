@@ -176,6 +176,34 @@ the console shows the domain's own code alongside a sentence explaining it. No
 button is disabled to imitate a domain rule; the call goes and the answer is
 displayed, because a disabled button is a second copy of a rule that drifts.
 
+### `/mcp` — the console for agents
+
+The Operator worker also answers MCP (Streamable HTTP) at `/mcp`, in **Code
+Mode**: one `code` tool. The client sends an async arrow function, which runs
+in a throwaway Worker Loader isolate with no bindings and no network
+(`globalOutbound: null`). Its only API is `commerce.*`, where the order book,
+catalogue reads and `adjustStock` are exposed. Each call runs host-side in
+`app/mcp/api.ts`.
+
+- **Same gate as the console.** `/mcp` is routed after `resolveOperator`, so it
+  admits a verified person and refuses a service token. MCP clients get the
+  assertion through Access **managed OAuth**: `InternalAccessApplication`
+  enables it with dynamic client registration on production, so a client
+  follows the `WWW-Authenticate` that Access returns and the person signs in
+  once in a browser. Preview stages share an application without managed
+  OAuth, so `/mcp` is reachable only on production.
+- **Validated with the domain's own schemas.** Each argument decodes against
+  its procedure's `OperatorRpcs` payload before it crosses the binding. The
+  envelope (actor, action, idempotency key) is minted host-side. A write takes
+  an optional UUID `commandId`; without one, every call is a fresh command.
+- **Deliberately narrow.** Publishing, deletion, media and catalogue edits are
+  not exposed. They stay in the console, where a person reads the impact report
+  before confirming.
+
+```sh
+claude mcp add --transport http commerce https://commerce.somewhatintelligent.ca/mcp
+```
+
 ## What does not deploy
 
 `tests/` holds four Workers and a payment provider, declared by

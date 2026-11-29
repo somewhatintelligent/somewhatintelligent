@@ -20,9 +20,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@cloudflare/codemode": "0.5.6",
+    "@modelcontextprotocol/server": "2.0.0",
     "@swi/infra": "workspace:*",
     "@tanstack/react-router": "^1.167.4",
     "@tanstack/react-start": "^1.166.15",
+    "agents": "0.20.1",
     "alchemy": "catalog:",
     "drizzle-orm": "catalog:",
     "effect": "catalog:",
@@ -36,7 +39,8 @@
     "platform.ui": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "stripe": "catalog:"
+    "stripe": "catalog:",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5",

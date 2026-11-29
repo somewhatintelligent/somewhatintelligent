@@ -71,6 +71,13 @@ export class Operator extends Cloudflare.Website.Vite<Operator>()(
         PAYMENTS_ENVIRONMENT: environmentFor(yield* StageTier) satisfies StripeEnvironment,
         CF_VERSION_METADATA: Cloudflare.Workers.VersionMetadata(),
         /**
+         * The Worker Loader the `/mcp` Code Mode tool runs scripts in — one
+         * throwaway isolate per execution, no bindings, no network. It is not
+         * a data binding: everything the sandbox can do still goes through
+         * `COMMERCE`, from this side of the RPC boundary.
+         */
+        LOADER: Cloudflare.WorkerLoader("LOADER"),
+        /**
          * A `Website.Vite` has no impl Effect for a telemetry Layer to bind
          * onto, so the exporter arrives as env and `observe()` in
          * `app/worker.ts` is what reads it. Empty off production and staging.
