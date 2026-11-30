@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.6](https://github.com/somewhatintelligent/somewhatintelligent/compare/v1.0.5...v1.0.6) (2026-11-30)
+
+
+### Bug Fixes
+
+* **commerce:** correct mcp return types for timeline and demand ([#26](https://github.com/somewhatintelligent/somewhatintelligent/issues/26)) ([da5a8b6](https://github.com/somewhatintelligent/somewhatintelligent/commit/da5a8b629c8fca3da17e359049f2b31cda156d26))
+* **commerce:** operator actions on the timeline, unpaid fulfilment, tie order ([#27](https://github.com/somewhatintelligent/somewhatintelligent/issues/27)) ([cd72468](https://github.com/somewhatintelligent/somewhatintelligent/commit/cd7246875057e206c796e9c8298f25a88f96b4b9))
+
 ## [1.0.5](https://github.com/somewhatintelligent/somewhatintelligent/compare/v1.0.4...v1.0.5) (2026-11-29)
 
 
