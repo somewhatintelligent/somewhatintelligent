@@ -271,7 +271,7 @@ interface ProductDetail {
 
 /**
  * Why an order write was refused. \`message\` names the transition, e.g. "pending → shipped".
- * \`payment_incomplete\` is in the vocabulary but not currently returned.
+ * \`payment_incomplete\` means the order has not been paid yet.
  */
 type OrderRefusal = "not_found" | "invalid_transition" | "payment_incomplete" | "already_fulfilled";
 
@@ -309,8 +309,8 @@ declare const commerce: {
   setOrderStatus(args: Command & { orderNumber: string; status: "paid" | "cancelled" }):
     Promise<Result<OrderDetail, OrderRefusal>>;
   /**
-   * Mark a PAID order shipped. An order that is not \`paid\` is refused with \`invalid_transition\`;
-   * one already shipped or delivered with \`already_fulfilled\`.
+   * Mark a PAID order shipped. An unpaid (\`pending\`) order is refused with \`payment_incomplete\`,
+   * a cancelled one with \`invalid_transition\`, one already shipped or delivered with \`already_fulfilled\`.
    */
   fulfillOrder(args: Command & { orderNumber: string; carrier: string; trackingNumber: string; note?: string }):
     Promise<Result<OrderDetail, OrderRefusal>>;
