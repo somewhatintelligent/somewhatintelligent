@@ -329,6 +329,14 @@ export const fulfillOrder = Effect.fn("Orders.fulfillOrder")(function* (
 
   const from = loaded.detail.status;
   if (from === "shipped" || from === "delivered") return { failure: err("already_fulfilled") };
+  /**
+   * Unpaid is its own refusal, as the console, the README and the MCP types all
+   * promise: "settle it first" is a different instruction from "this order is
+   * closed", and `invalid_transition` said neither.
+   */
+  if (from === "pending") {
+    return { failure: err("payment_incomplete", "the order has not been paid") };
+  }
   if (!canTransition(from, "shipped")) {
     return { failure: err("invalid_transition", `${from} → shipped`) };
   }

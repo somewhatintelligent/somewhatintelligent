@@ -10,7 +10,8 @@ import * as Effect from "effect/Effect";
 
 import type { OrderStatus } from "../../domain/Contracts.ts";
 import * as Orders from "../../domain/Orders.ts";
-import { customerOrder, orderItem } from "../../domain/Schema.ts";
+import { commandEvent, customerOrder, orderItem, paymentEvent } from "../../domain/Schema.ts";
+import * as Timeline from "../../domain/Timeline.ts";
 import { makeLocalDatabase, type LocalDatabase } from "./LocalD1.ts";
 
 const NOW = 1_767_225_600_000;
@@ -176,5 +177,78 @@ describe("paid fulfilment demand", () => {
   test("returns a zero summary for an empty queue", async () => {
     const demand = await Effect.runPromise(Orders.fulfillmentDemand(store.db));
     expect(demand).toEqual({ orderCount: 0, unitCount: 0, lines: [] });
+  });
+});
+
+describe("fulfilling an order", () => {
+  const ship = (orderNumber: string) =>
+    Effect.runPromise(
+      Orders.fulfillOrder(store.db, { orderNumber, carrier: "UPS", trackingNumber: "1Z" }, NOW),
+    );
+
+  test("an unpaid order is refused as unpaid, not as a closed one", async () => {
+    await seedOrder("unpaid", "pending", []);
+    const outcome = await ship("SO-unpaid");
+    expect("failure" in outcome && outcome.failure).toMatchObject({
+      ok: false,
+      error: "payment_incomplete",
+    });
+  });
+
+  test("a cancelled order is still an invalid transition", async () => {
+    await seedOrder("gone", "cancelled", []);
+    const outcome = await ship("SO-gone");
+    expect("failure" in outcome && outcome.failure).toMatchObject({
+      ok: false,
+      error: "invalid_transition",
+    });
+  });
+});
+
+describe("the order timeline", () => {
+  /**
+   * A checkout and the webhook that settled it can share a millisecond. The
+   * command must come first in BOTH insertion orders — the old comparator
+   * answered 1 for each ordering of a `customer` and a `payment` entry.
+   */
+  test("a command sorts before a payment event in the same millisecond, either way round", async () => {
+    await seedOrder("tie", "paid", []);
+    await store.run([
+      store.db.insert(paymentEvent).values({
+        eventId: "evt_1",
+        eventType: "checkout.session.completed",
+        orderId: "tie",
+        outcome: "applied",
+        createdAt: NOW,
+      }) as never,
+      store.db.insert(commandEvent).values({
+        id: "cmd_1",
+        actorSub: "customer:tie@example.com",
+        actorEmail: "tie@example.com",
+        action: "placeOrder",
+        targetType: "order",
+        targetId: "SO-tie",
+        requestId: "r1",
+        idempotencyKey: "k1",
+        outcome: "success",
+        createdAt: NOW,
+      }) as never,
+      store.db.insert(commandEvent).values({
+        id: "cmd_2",
+        actorSub: "operator:abc123",
+        actorEmail: "op@example.com",
+        action: "fulfillOrder",
+        targetType: "order",
+        targetId: "SO-tie",
+        requestId: "r2",
+        idempotencyKey: "k2",
+        outcome: "success",
+        createdAt: NOW,
+      }) as never,
+    ]);
+
+    const timeline = await Effect.runPromise(Timeline.orderTimeline(store.db, "SO-tie"));
+    expect(timeline?.map((entry) => entry.source)).toEqual(["customer", "operator", "payment"]);
+    expect(timeline?.at(-1)?.action).toBe("checkout.session.completed");
   });
 });
