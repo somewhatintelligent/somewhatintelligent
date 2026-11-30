@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.7](https://github.com/somewhatintelligent/somewhatintelligent/compare/v1.0.6...v1.0.7) (2026-11-30)
+
+
+### Features
+
+* **commerce:** admit a guest to the operator console by email PIN ([#29](https://github.com/somewhatintelligent/somewhatintelligent/issues/29)) ([c95aeb5](https://github.com/somewhatintelligent/somewhatintelligent/commit/c95aeb50532c47d85797f419fb0f623ffe9aa033))
+
 ## [1.0.6](https://github.com/somewhatintelligent/somewhatintelligent/compare/v1.0.5...v1.0.6) (2026-11-30)
 
 
