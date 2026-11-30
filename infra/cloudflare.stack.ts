@@ -107,10 +107,11 @@ export const accessFacts = <R>(
   domain: string,
   name: string | undefined,
   preview: Effect.Effect<PreviewAccess, never, R>,
+  guests: readonly string[] = [],
 ) =>
   TieredEffect({
     production: Effect.gen(function* () {
-      const access = yield* InternalAccessApplication(id, domain, name);
+      const access = yield* InternalAccessApplication(id, domain, name, guests);
       const {
         organization: { authDomain },
       } = yield* CloudflareStack.stage["production"]!;
@@ -124,6 +125,16 @@ export const accessFacts = <R>(
     staging: preview,
     ephemeral: preview,
   });
+
+/**
+ * THE ACCOUNT'S ONE-TIME PIN IdP, pinned by id rather than declared.
+ *
+ * An account holds at most one, and the CI token can only READ identity
+ * providers (see `infra/github.stack.ts`), so a declared one would fail the
+ * deploy on its first PUT. It was created once by hand; if it is ever
+ * recreated, update this id.
+ */
+const ONE_TIME_PIN_IDP_ID = "f29836a4-0e7b-4e95-9487-76fb573e3616";
 
 /**
  * A ZONE-HOSTNAME Access application, one per unit — and PRODUCTION ONLY.
@@ -142,8 +153,18 @@ export const accessFacts = <R>(
  * nothing tears down. That die is what made the three existing callers
  * (mezedes, the operator console, the inbox) get tier-split rather than one of
  * them being forgotten.
+ *
+ * `guests` are people admitted to THIS application who are not account
+ * members — by exact email, signing in with a one-time PIN mailed to that
+ * address. Per application, deliberately: the member policy is shared by every
+ * unit, and putting a guest on it would hand them mezedes and the inbox too.
  */
-export const InternalAccessApplication = (id: string, domain: string, name?: string) => {
+export const InternalAccessApplication = (
+  id: string,
+  domain: string,
+  name?: string,
+  guests: readonly string[] = [],
+) => {
   const offProduction = Effect.die(
     new Error(
       `InternalAccessApplication("${id}") reached off production. Every non-production unit sits behind the stage's shared PreviewAccess application — read its aud from the auth stack's \`preview\` output instead.`,
@@ -157,13 +178,29 @@ export const InternalAccessApplication = (id: string, domain: string, name?: str
         internalPolicy: { policyId },
       } = yield* CloudflareStack.stage["production"]!;
 
+      const guestPolicy =
+        guests.length === 0
+          ? undefined
+          : (yield* Cloudflare.Access.Policy(`${id}Guests`, {
+              name: `${id} guests`,
+              decision: "allow",
+              include: guests.map((email) => ({ email: { email } })),
+            })).policyId.as<string>();
+      const memberIdp = identityProviderId.as<string>();
+      const memberPolicy = policyId.as<string>();
+
       return yield* Cloudflare.Access.Application(id, {
         ...(name === undefined ? {} : { name }),
         domain,
         type: "self_hosted",
-        allowedIdps: [identityProviderId.as<string>()],
-        policies: [policyId.as<string>()],
-        autoRedirectToIdentity: true,
+        allowedIdps: guestPolicy ? [memberIdp, ONE_TIME_PIN_IDP_ID] : [memberIdp],
+        policies: guestPolicy ? [memberPolicy, guestPolicy] : [memberPolicy],
+        /**
+         * Auto-redirect needs exactly ONE allowed IdP. With guests there are
+         * two, so Access shows its chooser: account members pick Cloudflare,
+         * a guest picks the emailed PIN.
+         */
+        autoRedirectToIdentity: guestPolicy === undefined,
         oauthConfiguration: { enabled: true, dynamicClientRegistration: { enabled: true } },
         adopt: true,
       });

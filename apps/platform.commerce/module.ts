@@ -20,6 +20,13 @@ import { UNGATED } from "@swi/infra/stage/preview";
 import { previewFacts } from "./AuthRouting.ts";
 
 /**
+ * Full operator access (console and `/mcp`) for people outside the Cloudflare
+ * account, signing in with an emailed PIN. Exact addresses, production only.
+ * Add or remove one here; it takes effect on the next release.
+ */
+const OPERATOR_GUESTS = ["devonlindo1999@gmail.com"];
+
+/**
  * Operator console.
  *
  * This file imports `@swi/infra/cloudflare.stack`, which declares resources at
@@ -47,7 +54,13 @@ export class Operator extends Cloudflare.Website.Vite<Operator>()(
     const { aud, teamDomain } =
       operatorAuth === "none"
         ? UNGATED
-        : yield* accessFacts("OperatorAccess", operator, undefined, previewFacts("operator"));
+        : yield* accessFacts(
+            "OperatorAccess",
+            operator,
+            undefined,
+            previewFacts("operator"),
+            OPERATOR_GUESTS,
+          );
 
     return {
       // Through the table, not spelled inline: `preview-access.ts` names this
